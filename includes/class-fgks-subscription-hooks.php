@@ -45,7 +45,8 @@ class FGKS_Subscription_Hooks {
 		add_action( 'woocommerce_subscription_status_cancelled', array( $this, 'handle_subscription_cancelled' ), 10, 1 );
 		add_action( 'woocommerce_subscription_status_updated', array( $this, 'handle_subscription_status_updated' ), 10, 3 );
 
-		add_action( 'getfed_subscription_skipped', array( $this, 'handle_subscription_skipped' ), 10, 3 );
+		add_action( 'getfed_subscription_skipped', array( $this, 'handle_subscription_skipped' ), 10, 4 );
+		add_action( 'fgks_send_delayed_subscription_skipped', array( $this, 'process_delayed_subscription_skipped' ), 10, 1 );
 	}
 
 	/**
@@ -195,43 +196,79 @@ class FGKS_Subscription_Hooks {
 	}
 
 	/**
-	 * @param int|string     $subscription_id Subscription ID.
-	 * @param string         $customer_email Customer email.
-	 * @param string         $skip_reason     Raw skip reason text.
-	 * @param WC_Subscription|null $subscription Optional subscription object (avoids re-fetch).
+	 * Schedules a delayed Klaviyo skip event so the skipping-reason modal can be submitted first.
+	 *
+	 * @param int|string $subscription_id           Subscription ID.
+	 * @param string     $customer_email            Customer email.
+	 * @param string     $skip_reason               Optional reason already known at skip time.
+	 * @param string     $meal_delivery_unique_id   Delivery row ID (for skipping-reason CPT lookup).
 	 */
-	public function handle_subscription_skipped( $subscription_id, $customer_email, $skip_reason = '' ) {
+	public function handle_subscription_skipped( $subscription_id, $customer_email, $skip_reason = '', $meal_delivery_unique_id = '' ) {
 		$subscription_id = (int) $subscription_id;
 		if ( ! is_email( $customer_email ) ) {
 			return;
 		}
 
-		$skip_date       = wp_date( 'Y-m-d' );
-		$dedup_key       = md5( (string) $subscription_id . '|' . $skip_date );
-
+		$skip_date   = wp_date( 'Y-m-d' );
+		$dedup_key   = md5( (string) $subscription_id . '|' . $skip_date );
 		$subscription = wcs_get_subscription( $subscription_id );
-		if ( $subscription instanceof WC_Subscription && $subscription->get_meta( '_fgks_last_skip_dedup_key' ) === $dedup_key ) {
+
+		if ( $this->is_skip_dedupe_enabled() && $subscription instanceof WC_Subscription && $subscription->get_meta( '_fgks_last_skip_dedup_key' ) === $dedup_key ) {
 			return;
 		}
 
-		$status_norm = 'active';
-		if ( $subscription instanceof WC_Subscription ) {
-			$status_norm = $this->normalize_status( $subscription->get_status() );
+		$this->schedule_subscription_skipped_send(
+			$subscription_id,
+			$customer_email,
+			$meal_delivery_unique_id,
+			$skip_reason
+		);
+	}
+
+	/**
+	 * Sends the Subscription Skipped event after the delay (Action Scheduler or WP-Cron).
+	 *
+	 * @param int $subscription_id Subscription ID.
+	 */
+	public function process_delayed_subscription_skipped( $subscription_id ) {
+		$subscription_id = (int) $subscription_id;
+		$subscription    = wcs_get_subscription( $subscription_id );
+
+		if ( ! $subscription instanceof WC_Subscription ) {
+			return;
 		}
 
-		$profile = array(
-			'email'      => sanitize_email( $customer_email ),
-			'properties' => array( 'subscription_status' => $status_norm ),
-		);
+		$skip_date = wp_date( 'Y-m-d' );
+		$dedup_key = md5( (string) $subscription_id . '|' . $skip_date );
+
+		if ( $this->is_skip_dedupe_enabled() && $subscription->get_meta( '_fgks_last_skip_dedup_key' ) === $dedup_key ) {
+			$this->clear_pending_skip_meta( $subscription );
+			$subscription->save();
+			return;
+		}
+
+		$profile = $this->orders->get_profile_from_subscription( $subscription );
+		if ( empty( $profile['email'] ) || ! is_email( $profile['email'] ) ) {
+			return;
+		}
+
+		$delivery_id = (string) $subscription->get_meta( '_fgks_pending_skip_delivery_id', true );
+		$hint        = (string) $subscription->get_meta( '_fgks_pending_skip_reason_hint', true );
+		$this->clear_pending_skip_meta( $subscription );
+
+		$skip_reason = $this->resolve_skip_reason( $hint, $subscription_id, $delivery_id );
+		$status_norm = $this->normalize_status( $subscription->get_status() );
+
+		$profile['properties'] = array( 'subscription_status' => $status_norm );
 
 		$properties = array(
-			'event_source'            => 'woocommerce',
-			'store'                   => apply_filters( 'fgks_klaviyo_store_name', 'Get Fed' ),
-			'subscription_id'         => (string) $subscription_id,
-			'skip_date'               => $skip_date,
-			'skip_reason'             => (string) $skip_reason,
-			'skip_reason_normalized'  => $this->normalize_skip_reason( $skip_reason ),
-			'subscription_status'     => $status_norm,
+			'event_source'           => 'woocommerce',
+			'store'                  => apply_filters( 'fgks_klaviyo_store_name', 'Get Fed' ),
+			'subscription_id'        => (string) $subscription_id,
+			'skip_date'              => $skip_date,
+			'skip_reason'            => $skip_reason,
+			'skip_reason_normalized' => $this->normalize_skip_reason( $skip_reason ),
+			'subscription_status'    => $status_norm,
 		);
 
 		$ok = $this->klaviyo->send_event(
@@ -241,10 +278,163 @@ class FGKS_Subscription_Hooks {
 			current_time( 'timestamp', true )
 		);
 
-		if ( $ok && $subscription instanceof WC_Subscription ) {
+		if ( $ok && $this->is_skip_dedupe_enabled() ) {
 			$subscription->update_meta_data( '_fgks_last_skip_dedup_key', $dedup_key );
 			$subscription->save();
 		}
+	}
+
+	/**
+	 * Whether to limit Subscription Skipped to one successful send per subscription per day.
+	 *
+	 * @return bool
+	 */
+	protected function is_skip_dedupe_enabled() {
+		/**
+		 * Enable once-per-day skip deduplication per subscription.
+		 *
+		 * @param bool $enabled Default true.
+		 */
+		return (bool) apply_filters( 'fgks_skip_dedupe_enabled', true );
+	}
+
+	/**
+	 * @param int    $subscription_id           Subscription ID.
+	 * @param string $customer_email            Customer email (unused; kept for call-site compatibility).
+	 * @param string $meal_delivery_unique_id   Delivery row ID.
+	 * @param string $skip_reason_hint          Reason if already known when skip was saved.
+	 */
+	protected function schedule_subscription_skipped_send( $subscription_id, $customer_email, $meal_delivery_unique_id, $skip_reason_hint = '' ) {
+		unset( $customer_email );
+
+		$subscription_id = (int) $subscription_id;
+		$delay           = max( 0, (int) apply_filters( 'fgks_skip_klaviyo_delay_seconds', 60 ) );
+
+		$this->cancel_pending_skip_send( $subscription_id );
+
+		$subscription = wcs_get_subscription( $subscription_id );
+		if ( $subscription instanceof WC_Subscription ) {
+			$subscription->update_meta_data( '_fgks_pending_skip_delivery_id', (string) $meal_delivery_unique_id );
+			if ( '' !== trim( (string) $skip_reason_hint ) ) {
+				$subscription->update_meta_data( '_fgks_pending_skip_reason_hint', (string) $skip_reason_hint );
+			} else {
+				$subscription->delete_meta_data( '_fgks_pending_skip_reason_hint' );
+			}
+			$subscription->save();
+		}
+
+		if ( 0 === $delay ) {
+			$this->process_delayed_subscription_skipped( $subscription_id );
+			return;
+		}
+
+		$when = time() + $delay;
+		if ( function_exists( 'as_schedule_single_action' ) ) {
+			as_schedule_single_action( $when, 'fgks_send_delayed_subscription_skipped', array( $subscription_id ), 'fgks' );
+			return;
+		}
+
+		wp_schedule_single_event( $when, 'fgks_send_delayed_subscription_skipped', array( $subscription_id ) );
+	}
+
+	/**
+	 * @param int $subscription_id Subscription ID.
+	 */
+	protected function cancel_pending_skip_send( $subscription_id ) {
+		$subscription_id = (int) $subscription_id;
+		$args            = array( $subscription_id );
+
+		if ( function_exists( 'as_unschedule_all_actions' ) ) {
+			as_unschedule_all_actions( 'fgks_send_delayed_subscription_skipped', $args, 'fgks' );
+			return;
+		}
+
+		while ( wp_next_scheduled( 'fgks_send_delayed_subscription_skipped', $args ) ) {
+			wp_unschedule_event( wp_next_scheduled( 'fgks_send_delayed_subscription_skipped', $args ), 'fgks_send_delayed_subscription_skipped', $args );
+		}
+	}
+
+	/**
+	 * @param WC_Subscription $subscription Subscription.
+	 */
+	protected function clear_pending_skip_meta( WC_Subscription $subscription ) {
+		$subscription->delete_meta_data( '_fgks_pending_skip_delivery_id' );
+		$subscription->delete_meta_data( '_fgks_pending_skip_reason_hint' );
+	}
+
+	/**
+	 * @param string $hint                      Reason passed at skip time, if any.
+	 * @param int    $subscription_id           Subscription ID.
+	 * @param string $meal_delivery_unique_id   Delivery row ID.
+	 * @return string
+	 */
+	protected function resolve_skip_reason( $hint, $subscription_id, $meal_delivery_unique_id ) {
+		$reason = trim( (string) $hint );
+		if ( '' === $reason ) {
+			$reason = $this->lookup_skip_reason_from_cpt( $subscription_id, $meal_delivery_unique_id );
+		}
+
+		/**
+		 * Filter skip reason text before it is sent to Klaviyo.
+		 *
+		 * @param string $reason                    Resolved reason.
+		 * @param int    $subscription_id           Subscription ID.
+		 * @param string $meal_delivery_unique_id   Delivery row ID.
+		 */
+		return (string) apply_filters( 'fgks_skip_reason_text', $reason, $subscription_id, $meal_delivery_unique_id );
+	}
+
+	/**
+	 * Reads the skipping-reason CPT saved by the checkout modal REST route.
+	 *
+	 * @param int    $subscription_id           Subscription ID.
+	 * @param string $meal_delivery_unique_id   Delivery row ID.
+	 * @return string
+	 */
+	protected function lookup_skip_reason_from_cpt( $subscription_id, $meal_delivery_unique_id ) {
+		$subscription_id           = (int) $subscription_id;
+		$meal_delivery_unique_id = is_scalar( $meal_delivery_unique_id ) ? (string) $meal_delivery_unique_id : '';
+
+		if ( '' === $meal_delivery_unique_id ) {
+			return '';
+		}
+
+		$query = new WP_Query(
+			array(
+				'post_type'              => 'skipping-reason',
+				'posts_per_page'         => 1,
+				'orderby'                => 'date',
+				'order'                  => 'DESC',
+				'no_found_rows'          => true,
+				'update_post_meta_cache' => false,
+				'update_post_term_cache' => false,
+				'meta_query'             => array(
+					'relation' => 'AND',
+					array(
+						'key'   => 'sub_id',
+						'value' => (string) $subscription_id,
+					),
+					array(
+						'key'   => 'meal_delivery_unique_id',
+						'value' => $meal_delivery_unique_id,
+					),
+				),
+			)
+		);
+
+		if ( ! $query->have_posts() ) {
+			return '';
+		}
+
+		$post_id = (int) $query->posts[0]->ID;
+		$reason  = (string) get_post_meta( $post_id, 'reason', true );
+		$details = (string) get_post_meta( $post_id, 'details', true );
+
+		if ( '' !== $details ) {
+			$reason = '' !== trim( $reason ) ? $reason . ': ' . $details : $details;
+		}
+
+		return $reason;
 	}
 
 	/**

@@ -20,11 +20,12 @@ if ( ! defined( 'FGKS_KLAVIYO_REVISION' ) ) {
 }
 
 if ( ! defined( 'FGKS_KLAVIYO_API_KEY' ) ) {
-	define( 'FGKS_KLAVIYO_API_KEY', '' );
+	define( 'FGKS_KLAVIYO_API_KEY', 'pk_RWGNP4_1b3e7558e9a71b740072c3cdc816bbaf30' );
 }
-
+define( 'FGKS_KLAVIYO_ALLOW_NON_LIVE', true );
 define( 'FGKS_PLUGIN_FILE', __FILE__ );
 define( 'FGKS_PLUGIN_DIR', __DIR__ );
+// add_filter( 'fgks_skip_dedupe_enabled', '__return_false' );
 
 require_once __DIR__ . '/includes/class-fgks-klaviyo-client.php';
 require_once __DIR__ . '/includes/class-fgks-order-helpers.php';

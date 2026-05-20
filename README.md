@@ -42,6 +42,9 @@ Staging, local, and preview URLs therefore load the plugin file but **do not** r
 | `fgks_klaviyo_api_key` | `(string) $api_key` | Supply or replace the Klaviyo private key without hard-coding it in the repo. |
 | `fgks_klaviyo_store_name` | `(string) $name` | Default display name in event properties is `Get Fed`; change it here if needed. |
 | `fgks_is_live_klaviyo_environment` | `null` | Return a boolean to override live detection (see above). |
+| `fgks_skip_klaviyo_delay_seconds` | `(int) 60` | Seconds to wait after skip before sending **Subscription Skipped** (so skip reason can be saved). |
+| `fgks_skip_reason_text` | `(string) $reason, (int) $subscription_id, (string) $meal_delivery_unique_id` | Adjust resolved skip reason before the Klaviyo event. |
+| `fgks_skip_dedupe_enabled` | `(bool) true` | Set to `false` to allow multiple **Subscription Skipped** events per subscription per day (testing only). |
 
 Constants you may define before the plugin’s defaults:
 
@@ -72,10 +75,10 @@ The following hook is **intentionally not** used: `woocommerce_subscription_rene
 After a customer’s skip is persisted, the theme should fire:
 
 ```php
-do_action( 'getfed_subscription_skipped', $subscription_id, $customer_email, $skip_reason );
+do_action( 'getfed_subscription_skipped', $subscription_id, $customer_email, $skip_reason, $meal_delivery_unique_id );
 ```
 
-The FED Group theme calls this from the meal-selection AJAX handler when the user chooses skip for a week. Optional `skip_reason` may be passed from the request or derived from the skipping-reason content type where applicable.
+The FED Group theme calls this from the meal-selection AJAX handler when the user chooses skip for a week. The plugin waits **60 seconds** (filterable) before sending **Subscription Skipped**, then resolves `skip_reason` from the optional hint, the `skipping-reason` CPT, or `fgks_skip_reason_text`.
 
 ## Deduplication and meta keys
 
@@ -87,6 +90,7 @@ Deduplication metadata is written **only after** Klaviyo returns success, so a f
 | Cancelled | `_fgks_cancelled_sent` on the **subscription** | Flag after a successful cancelled event. |
 | Cancelled (internal) | `_fgks_cancel_previous_status` on the **subscription** | Cleared after a successful cancelled event. |
 | Skip | `_fgks_last_skip_dedup_key` on the **subscription** | One successful skip event per subscription per site-local calendar day (`wp_date`). |
+| Skip (pending) | `_fgks_pending_skip_delivery_id`, `_fgks_pending_skip_reason_hint` on the **subscription** | Set when a skip is scheduled; cleared when the delayed send runs. |
 
 ## Logging
 
