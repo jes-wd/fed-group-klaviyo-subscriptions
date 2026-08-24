@@ -1,6 +1,6 @@
 # FED Group Klaviyo Subscriptions
 
-WordPress plugin that sends selected WooCommerce Subscriptions lifecycle signals to Klaviyo: failed payments, final cancellation, skip-week actions, and ongoing `subscription_status` on the Klaviyo profile. It is built so checkout and subscription flows are never blocked by Klaviyo; failures are logged only.
+WordPress plugin that sends selected WooCommerce Subscriptions lifecycle signals to Klaviyo: failed payments, final cancellation, skip-week actions, day-before-payment **Meals Predicted**, and ongoing `subscription_status` on the Klaviyo profile. It is built so checkout and subscription flows are never blocked by Klaviyo; failures are logged only.
 
 ## Requirements
 
@@ -45,6 +45,8 @@ Staging, local, and preview URLs therefore load the plugin file but **do not** r
 | `fgks_skip_klaviyo_delay_seconds` | `(int) 60` | Seconds to wait after skip before sending **Subscription Skipped** (so skip reason can be saved). |
 | `fgks_skip_reason_text` | `(string) $reason, (int) $subscription_id, (string) $meal_delivery_unique_id` | Adjust resolved skip reason before the Klaviyo event. |
 | `fgks_skip_dedupe_enabled` | `(bool) true` | Set to `false` to allow multiple **Subscription Skipped** events per subscription per day (testing only). |
+| `fgks_meals_predicted_dedupe_enabled` | `(bool) true` | Set to `false` to allow duplicate **Meals Predicted** events for the same subscription/delivery/week (testing only). |
+| `fgks_meals_predicted_properties` | `(array) $properties, (array) $payload, WC_Subscription $subscription` | Adjust **Meals Predicted** event properties before send. |
 
 Constants you may define before the plugin’s defaults:
 
@@ -54,8 +56,8 @@ Constants you may define before the plugin’s defaults:
 
 ## Klaviyo usage
 
-- **Events API** — `POST https://a.klaviyo.com/api/events` for metrics **Payment Failed**, **Subscription Cancelled**, and **Subscription Skipped**.  
-- **Profiles API** — `POST https://a.klaviyo.com/api/profile-import` when a subscription’s status changes, to keep `subscription_status` aligned (`active`, `on_hold`, or `cancelled`; `pending-cancel` is mapped to `active`).
+- **Events API** — `POST https://a.klaviyo.com/api/events` for metrics **Payment Failed**, **Subscription Cancelled**, **Subscription Skipped**, and **Meals Predicted**.  
+- **Profiles API** — `POST https://a.klaviyo.com/api/profile-import` when a subscription’s status changes, to keep `subscription_status` aligned (`active`, `on_hold`, `pending_cancel`, or `cancelled`).
 
 Headers follow Klaviyo’s JSON:API expectations, including the pinned `revision` value.
 
@@ -80,6 +82,20 @@ do_action( 'getfed_subscription_skipped', $subscription_id, $customer_email, $sk
 
 The FED Group theme calls this from the meal-selection AJAX handler when the user chooses skip for a week. The plugin waits **60 seconds** (filterable) before sending **Subscription Skipped**, then resolves `skip_reason` from the optional hint, the `skipping-reason` CPT, or `fgks_skip_reason_text`.
 
+## Meals Predicted (theme integration)
+
+On the Melbourne day before payment day, the theme cron `fed_predict_weekly_meals` freezes each eligible box and fires:
+
+```php
+do_action( 'getfed_meals_predicted', $payload );
+```
+
+`$payload` includes `subscription_id`, `user_id`, `meals` (flat product ID list), `delivery_date`, `payment_date`, `week`, `year`, `meal_delivery_id`, and related fields.
+
+The plugin sends metric **Meals Predicted** with a Placed Order–style shape (`ItemNames`, `Items` / `extra.Items` / `$extra.Items`, categories, quantity, `$value`). After a successful send it fires `fgks_meals_predicted_sent` so the theme marks that week as sent (no re-fire on late meal edits).
+
+Skips and company week-off never emit this event. Eligibility is enforced in the theme (next payment tomorrow, or last order is the paid processing parent).
+
 ## Deduplication and meta keys
 
 Deduplication metadata is written **only after** Klaviyo returns success, so a failed HTTP call can be retried on a later hook.
@@ -91,6 +107,7 @@ Deduplication metadata is written **only after** Klaviyo returns success, so a f
 | Cancelled (internal) | `_fgks_cancel_previous_status` on the **subscription** | Cleared after a successful cancelled event. |
 | Skip | `_fgks_last_skip_dedup_key` on the **subscription** | One successful skip event per subscription per site-local calendar day (`wp_date`). |
 | Skip (pending) | `_fgks_pending_skip_delivery_id`, `_fgks_pending_skip_reason_hint` on the **subscription** | Set when a skip is scheduled; cleared when the delayed send runs. |
+| Meals Predicted | `_fgks_last_meals_predicted_key` on the **subscription** | Hash of subscription id, meal delivery id, ISO week, and year after a successful send. |
 
 ## Logging
 

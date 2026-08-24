@@ -439,7 +439,7 @@ class FGKS_Subscription_Hooks {
 
 	/**
 	 * @param string $status WooCommerce subscription status slug.
-	 * @return string Normalised Klaviyo status: active, on_hold, cancelled.
+	 * @return string Normalised Klaviyo status: active, on_hold, pending_cancel, cancelled.
 	 */
 	protected function normalize_status( $status ) {
 		$status = str_replace( 'wc-', '', (string) $status );
@@ -448,7 +448,7 @@ class FGKS_Subscription_Hooks {
 			'active'         => 'active',
 			'on-hold'        => 'on_hold',
 			'cancelled'      => 'cancelled',
-			'pending-cancel' => 'active',
+			'pending-cancel' => 'pending_cancel',
 			'pending'        => 'active',
 		);
 

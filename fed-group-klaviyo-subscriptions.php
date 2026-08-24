@@ -2,7 +2,7 @@
 /**
  * Plugin Name: FED Group Klaviyo Subscriptions
  * Description: Pushes subscription events from WooCommerce to Klaviyo.
- * Version: 1.0.0
+ * Version: 1.1.0
  * Requires at least: 6.0
  * Requires PHP: 7.4
  * Author: FED Group
@@ -19,10 +19,13 @@ if ( ! defined( 'FGKS_KLAVIYO_REVISION' ) ) {
 	define( 'FGKS_KLAVIYO_REVISION', '2026-01-15' );
 }
 
+// Expect FGKS_KLAVIYO_API_KEY in wp-config.php (do not hardcode secrets here).
 if ( ! defined( 'FGKS_KLAVIYO_API_KEY' ) ) {
-	define( 'FGKS_KLAVIYO_API_KEY', 'pk_RWGNP4_1b3e7558e9a71b740072c3cdc816bbaf30' );
+	define( 'FGKS_KLAVIYO_API_KEY', '' );
 }
-define( 'FGKS_KLAVIYO_ALLOW_NON_LIVE', true );
+if ( ! defined( 'FGKS_KLAVIYO_ALLOW_NON_LIVE' ) ) {
+	define( 'FGKS_KLAVIYO_ALLOW_NON_LIVE', false );
+}
 define( 'FGKS_PLUGIN_FILE', __FILE__ );
 define( 'FGKS_PLUGIN_DIR', __DIR__ );
 // add_filter( 'fgks_skip_dedupe_enabled', '__return_false' );
@@ -31,6 +34,7 @@ require_once __DIR__ . '/includes/class-fgks-klaviyo-client.php';
 require_once __DIR__ . '/includes/class-fgks-order-helpers.php';
 require_once __DIR__ . '/includes/class-fgks-stripe-helpers.php';
 require_once __DIR__ . '/includes/class-fgks-subscription-hooks.php';
+require_once __DIR__ . '/includes/class-fgks-meals-predicted-hooks.php';
 
 /**
  * Whether outbound Klaviyo traffic and subscription hooks should run for this request.
@@ -121,11 +125,16 @@ add_action(
 			return;
 		}
 
+		$client = new FGKS_Klaviyo_Client( $api_key );
+		$orders = new FGKS_Order_Helpers();
+
 		new FGKS_Subscription_Hooks(
-			new FGKS_Klaviyo_Client( $api_key ),
-			new FGKS_Order_Helpers(),
+			$client,
+			$orders,
 			new FGKS_Stripe_Helpers()
 		);
+
+		new FGKS_Meals_Predicted_Hooks( $client, $orders );
 	},
 	20
 );
