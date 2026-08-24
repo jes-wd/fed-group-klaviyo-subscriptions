@@ -19,10 +19,13 @@ if ( ! defined( 'FGKS_KLAVIYO_REVISION' ) ) {
 	define( 'FGKS_KLAVIYO_REVISION', '2026-01-15' );
 }
 
+// Expect FGKS_KLAVIYO_API_KEY in wp-config.php (do not hardcode secrets here).
 if ( ! defined( 'FGKS_KLAVIYO_API_KEY' ) ) {
-	define( 'FGKS_KLAVIYO_API_KEY', 'pk_RWGNP4_1b3e7558e9a71b740072c3cdc816bbaf30' );
+	define( 'FGKS_KLAVIYO_API_KEY', '' );
 }
-define( 'FGKS_KLAVIYO_ALLOW_NON_LIVE', true );
+if ( ! defined( 'FGKS_KLAVIYO_ALLOW_NON_LIVE' ) ) {
+	define( 'FGKS_KLAVIYO_ALLOW_NON_LIVE', false );
+}
 define( 'FGKS_PLUGIN_FILE', __FILE__ );
 define( 'FGKS_PLUGIN_DIR', __DIR__ );
 // add_filter( 'fgks_skip_dedupe_enabled', '__return_false' );

@@ -55,7 +55,7 @@ Constants you may define before the plugin’s defaults:
 ## Klaviyo usage
 
 - **Events API** — `POST https://a.klaviyo.com/api/events` for metrics **Payment Failed**, **Subscription Cancelled**, and **Subscription Skipped**.  
-- **Profiles API** — `POST https://a.klaviyo.com/api/profile-import` when a subscription’s status changes, to keep `subscription_status` aligned (`active`, `on_hold`, or `cancelled`; `pending-cancel` is mapped to `active`).
+- **Profiles API** — `POST https://a.klaviyo.com/api/profile-import` when a subscription’s status changes, to keep `subscription_status` aligned (`active`, `on_hold`, `pending_cancel`, or `cancelled`).
 
 Headers follow Klaviyo’s JSON:API expectations, including the pinned `revision` value.
 
