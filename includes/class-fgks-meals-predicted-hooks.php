@@ -39,6 +39,10 @@ class FGKS_Meals_Predicted_Hooks {
 	 * @param array $payload Theme prediction payload.
 	 */
 	public function handle_meals_predicted( $payload ) {
+		if ( function_exists( 'fed_meals_predicted_klaviyo_enabled' ) && ! fed_meals_predicted_klaviyo_enabled() ) {
+			return;
+		}
+
 		if ( ! is_array( $payload ) ) {
 			return;
 		}

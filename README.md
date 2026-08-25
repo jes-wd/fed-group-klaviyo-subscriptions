@@ -24,7 +24,7 @@ If the key is missing on a **live** host, administrators see a dashboard notice 
 
 ## Production-only behaviour
 
-By default the plugin **does nothing** unless the current site hostname is recognised as the live store. Host detection uses `home_url()` (with a fallback to `HTTP_HOST` when needed) and allows the apex host or any subdomain of it.
+By default the plugin **does nothing** unless the current site hostname is exactly the live apex host (`fedgroup.com.au`). Host detection uses `home_url()` (with a fallback to `HTTP_HOST` when needed). Subdomains such as `staging.fedgroup.com.au` are **not** treated as live.
 
 Staging, local, and preview URLs therefore load the plugin file but **do not** register WooCommerce hooks, **do not** call Klaviyo, and **do not** show the missing-key notice.
 
@@ -56,7 +56,7 @@ Constants you may define before the plugin’s defaults:
 
 ## Klaviyo usage
 
-- **Events API** — `POST https://a.klaviyo.com/api/events` for metrics **Payment Failed**, **Subscription Cancelled**, **Subscription Skipped**, and **Meals Predicted**.  
+- **Events API** — `POST https://a.klaviyo.com/api/events` for metrics **Payment Failed**, **Subscription Cancelled**, and **Subscription Skipped**.  
 - **Profiles API** — `POST https://a.klaviyo.com/api/profile-import` when a subscription’s status changes, to keep `subscription_status` aligned (`active`, `on_hold`, `pending_cancel`, or `cancelled`).
 
 Headers follow Klaviyo’s JSON:API expectations, including the pinned `revision` value.
@@ -84,7 +84,16 @@ The FED Group theme calls this from the meal-selection AJAX handler when the use
 
 ## Meals Predicted (theme integration)
 
-On the Melbourne day before payment day, the theme cron `fed_predict_weekly_meals` freezes each eligible box and fires:
+On the Melbourne day before payment day (**03:00**), the theme cron `fed_predict_weekly_meals` freezes each eligible box. By default it **only logs** what would be sent (JSON lines in `wp-content/uploads/fed-meals-predicted.log`) and does **not** call Klaviyo.
+
+Enable the live event from `wp-config.php` (or a filter) when ready:
+
+```php
+define( 'FED_MEALS_PREDICTED_KLAVIYO_ENABLED', true );
+// or: add_filter( 'fed_meals_predicted_klaviyo_enabled', '__return_true' );
+```
+
+When enabled, the theme fires:
 
 ```php
 do_action( 'getfed_meals_predicted', $payload );

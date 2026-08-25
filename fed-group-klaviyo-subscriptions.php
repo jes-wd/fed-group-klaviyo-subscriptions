@@ -38,7 +38,9 @@ require_once __DIR__ . '/includes/class-fgks-meals-predicted-hooks.php';
 
 /**
  * Whether outbound Klaviyo traffic and subscription hooks should run for this request.
- * Off unless the site host matches the live site (see fgks_live_site_host()).
+ * On only for the exact live hostname (see fgks_live_site_host()), unless
+ * FGKS_KLAVIYO_ALLOW_NON_LIVE is truthy or the fgks_is_live_klaviyo_environment filter forces it.
+ * Subdomains (e.g. staging) are not live.
  *
  * @return bool
  */
@@ -62,18 +64,7 @@ function fgks_is_live_klaviyo_environment() {
 
 	$host = strtolower( (string) $host );
 
-	if ( '' === $host ) {
-		return false;
-	}
-
-	if ( $host === $expected ) {
-		return true;
-	}
-
-	$suffix = '.' . $expected;
-	$len    = strlen( $suffix );
-
-	return strlen( $host ) > $len && substr( $host, -$len ) === $suffix;
+	return '' !== $host && $host === $expected;
 }
 
 /**
